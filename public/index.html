@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <title>Phonebook</title>
+    
+    <script src="https://unpkg.com/imask"></script>
+    
+    <style>
+        body { font-family: sans-serif; padding: 20px; background: #f4f7f6; }
+        .box { background: white; padding: 20px; border-radius: 8px; max-width: 600px; margin: 0 auto 20px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+        .field-row { display: flex; gap: 10px; margin-bottom: 10px; }
+        input, select { padding: 8px; border: 1px solid #ddd; border-radius: 4px; flex: 1; }
+        select { flex: 0.5; background: #f9f9f9; }
+        .btn { padding: 8px 15px; border: none; border-radius: 4px; cursor: pointer; color: white; }
+        .btn-add { background: #007bff; }
+        .btn-save { background: #28a745; width: 100%; margin-top: 10px; font-weight: bold; }
+        .btn-edit { background: #f39c12; font-size: 12px; margin-right: 5px; }
+        .contact { border-left: 4px solid #007bff; padding: 10px; margin-bottom: 10px; background: #fff; border: 1px solid #eee;}
+        .btn-del { background: #dc3545; font-size: 12px; }
+    </style>
+</head>
+<body>
+
+<div id="auth-ui" class="box">
+    <h2>Вхід</h2>
+    <input type="text" id="user" placeholder="Логін"><br><br>
+    <input type="password" id="pass" placeholder="Пароль"><br><br>
+    <button class="btn btn-add" onclick="auth('login')">Увійти</button>
+    <button class="btn" style="background:#6c757d" onclick="auth('register')">Реєстрація</button>
+</div>
+
+<div id="main-ui" class="box" style="display:none">
+    <h2 id="form-title">Новий контакт</h2>
+    
+    <input type="hidden" id="edit-id"> 
+
+    <div id="fields-list">
+        </div>
+    <button class="btn btn-add" onclick="addField()">+ Додати поле</button>
+    <button class="btn btn-save" id="save-btn" onclick="saveContact()">Зберегти в MongoDB</button>
+    <button class="btn" style="background:#6c757d; width:100%; margin-top:5px; display:none;" id="cancel-btn" onclick="resetForm()">Скасувати редагування</button>
+
+    <hr style="margin: 20px 0;">
+    
+    <h3>Мої контакти</h3>
+    <input type="text" id="f-val" placeholder="Шукати за будь-яким значенням..." oninput="loadContacts()" style="width: 100%; margin-bottom: 15px; box-sizing: border-box;">
+    
+    <div id="list"></div>
+</div>
+
+<script>
+    let currentContacts = [];
+
+    async function auth(type) {
+        const u = document.getElementById('user').value.trim();
+        const p = document.getElementById('pass').value.trim();
+        if (!u || !p) return alert('Введіть логін та пароль!');
+
+        const res = await fetch('/api/' + type, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({user: u, pass: p})
+        });
+        const data = await res.json();
+        if (data.success) {
+            if (type === 'login') {
+                document.getElementById('auth-ui').style.display = 'none';
+                document.getElementById('main-ui').style.display = 'block';
+                resetForm();
+                loadContacts();
+            } else alert('Реєстрація успішна! Тепер увійдіть.');
+        } else alert(data.msg);
+    }
+
+    function addField(selectedKey = 'ПІБ', val = '') {
+        const div = document.createElement('div');
+        div.className = 'field-row';
+        
+        const options = ['ПІБ', 'Телефон', 'Пошта', 'Місце роботи', 'Пояснення'];
+        let selectHtml = `<select class="k" onchange="applyTemplate(this)">`;
+        options.forEach(opt => {
+            selectHtml += `<option value="${opt}" ${opt === selectedKey ? 'selected' : ''}>${opt}</option>`;
+        });
+        selectHtml += `</select>`;
+
+        div.innerHTML = `
+            ${selectHtml} 
+            <input type="text" class="v" value="${val}"> 
+            <button class="btn btn-del" onclick="this.parentElement.remove()">❌</button>
+        `;
+        document.getElementById('fields-list').appendChild(div);
+
+        applyTemplate(div.querySelector('select'));
+    }
+
+    function applyTemplate(selectElement) {
+        const inputElement = selectElement.nextElementSibling; 
+        const selectedValue = selectElement.value;
+
+        if (inputElement.maskInstance) {
+            inputElement.maskInstance.destroy();
+            inputElement.maskInstance = null;
+        }
+
+        if (selectedValue === 'Телефон') {
+            inputElement.type = 'tel';
+            inputElement.placeholder = '+38 (0__) ___-__-__';
+            inputElement.maskInstance = IMask(inputElement, {
+                mask: '+38 (000) 000-00-00'
+            });
+        } else if (selectedValue === 'Пошта') {
+            inputElement.type = 'email';
+            inputElement.placeholder = 'username@gmail.com';
+        } else {
+            inputElement.type = 'text';
+            inputElement.placeholder = 'Значення';
+        }
+    }
+
+    function resetForm() {
+        document.getElementById('edit-id').value = '';
+        document.getElementById('form-title').innerText = 'Новий контакт';
+        document.getElementById('save-btn').innerText = 'Зберегти';
+        document.getElementById('cancel-btn').style.display = 'none';
+        document.getElementById('fields-list').innerHTML = '';
+        addField('ПІБ', ''); 
+    }
+
+    async function saveContact() {
+        const keys = document.querySelectorAll('.k');
+        const vals = document.querySelectorAll('.v');
+        let obj = {};
+        
+        keys.forEach((k, i) => { 
+            const val = vals[i].value.trim();
+            if (val) {
+                if(obj[k.value]) obj[k.value] += ', ' + val;
+                else obj[k.value] = val;
+            }
+        });
+
+        if (Object.keys(obj).length === 0) return alert('Заповніть хоча б одне поле!');
+
+        const editId = document.getElementById('edit-id').value;
+
+        if (editId) {
+            await fetch('/api/contacts/' + editId, {
+                method: 'PUT',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(obj)
+            });
+        } else {
+            await fetch('/api/contacts', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(obj)
+            });
+        }
+        
+        resetForm(); 
+        loadContacts();
+    }
+
+    async function loadContacts() {
+        const val = document.getElementById('f-val').value.trim();
+        const res = await fetch(`/api/contacts?val=${val}`);
+        currentContacts = await res.json(); 
+        
+        const list = document.getElementById('list');
+        list.innerHTML = '';
+        
+        currentContacts.forEach(c => {
+            let html = '<div class="contact">';
+            for(let key in c) {
+                if(key !== '_id' && key !== 'ownerId') html += `<div style="margin-bottom:5px;"><b>${key}:</b> ${c[key]}</div>`;
+            }
+            html += `
+                <div style="margin-top: 10px;">
+                    <button class="btn btn-edit" onclick="editContact('${c._id}')">Редагувати</button>
+                    <button class="btn btn-del" onclick="del('${c._id}')">Видалити</button>
+                </div>
+            </div>`;
+            list.innerHTML += html;
+        });
+    }
+
+    function editContact(id) {
+        const contact = currentContacts.find(c => c._id === id);
+        if (!contact) return;
+
+        document.getElementById('edit-id').value = contact._id;
+        document.getElementById('form-title').innerText = 'Редагування контакту';
+        document.getElementById('save-btn').innerText = 'Оновити запис';
+        document.getElementById('cancel-btn').style.display = 'block';
+        document.getElementById('fields-list').innerHTML = ''; 
+
+        for(let key in contact) {
+            if(key !== '_id' && key !== 'ownerId') {
+                addField(key, contact[key]);
+            }
+        }
+        
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    async function del(id) {
+        if(confirm('Видалити цей контакт?')) {
+            await fetch('/api/contacts/' + id, { method: 'DELETE' });
+            loadContacts();
+        }
+    }
+</script>
+</body>
+</html>
